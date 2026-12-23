@@ -31,13 +31,40 @@
         </header>
 
         <section class="instruction-block" aria-label="Consigne d'installation">
-          <p class="instruction-text">
+          <p id="onboarding-instruction" class="instruction-text">
             Posez le téléphone sur un support face à votre avant-bras.<br>
             Regardez uniquement l'écran pendant l'expérience.
           </p>
         </section>
 
         <div class="onboarding-controls">
+          <fieldset class="camera-picker">
+            <legend class="sr-only">Zone de l'expérience</legend>
+            <span class="picker-label">Membre utilisé</span>
+            <div class="segmented-control" role="radiogroup" aria-label="Sélecteur Bras ou Jambe">
+              <button
+                type="button"
+                id="limb-select-arm"
+                class="segment-btn is-selected"
+                role="radio"
+                aria-checked="true"
+                data-limb="arm"
+              >
+                <span>Bras / Main</span>
+              </button>
+              <button
+                type="button"
+                id="limb-select-leg"
+                class="segment-btn"
+                role="radio"
+                aria-checked="false"
+                data-limb="leg"
+              >
+                <span>Jambe / Pied</span>
+              </button>
+            </div>
+          </fieldset>
+
           <fieldset class="camera-picker">
             <legend class="sr-only">Choix de la caméra avant lancement</legend>
             <span class="picker-label">Caméra au démarrage</span>
@@ -177,7 +204,7 @@
       <!-- Compte à rebours visuel pour la capture du fond mains libres -->
       <div id="countdown-overlay" class="countdown-overlay" aria-live="assertive" hidden>
         <span id="countdown-number" class="countdown-number">3</span>
-        <span class="countdown-caption">Retirez la main qui caresse…</span>
+        <span id="countdown-caption" class="countdown-caption">Retirez la main qui caresse…</span>
       </div>
 
       <!-- Flash discret à la capture du fond -->
@@ -246,13 +273,13 @@
 
           <button type="button" id="tab-hand" class="effect-pill" data-effect="hand" aria-controls="panel-hand">
             <span class="pill-dot" aria-hidden="true"></span>
-            <span class="pill-name">Main tierce</span>
+            <span id="tab-hand-name" class="pill-name">Main tierce</span>
             <span class="pill-value" data-badge="hand">Off</span>
           </button>
 
           <button type="button" id="tab-cloak" class="effect-pill" data-effect="cloak" aria-controls="panel-cloak">
             <span class="pill-dot" aria-hidden="true"></span>
-            <span class="pill-name">Bras invisible</span>
+            <span id="tab-cloak-name" class="pill-name">Bras invisible</span>
             <span class="pill-value" data-badge="cloak">Off</span>
           </button>
         </nav>
@@ -331,17 +358,17 @@
             </div>
           </div>
 
-          <!-- 2.1 Mode Bras fantôme / Persistance -->
+          <!-- 2.1 Mode Bras / Jambe fantôme -->
           <div id="panel-echo" class="effect-panel" data-panel="echo" hidden>
             <div class="panel-header">
               <div class="panel-meta">
-                <span class="panel-title">Bras fantôme</span>
+                <span id="echo-panel-title" class="panel-title">Bras fantôme</span>
                 <span class="panel-hint">Traînée de persistance sur les mouvements</span>
               </div>
               <label class="switch" for="toggle-echo">
                 <input type="checkbox" id="toggle-echo">
                 <span class="switch-track"></span>
-                <span class="sr-only">Activer le mode Bras fantôme</span>
+                <span class="sr-only">Activer le mode fantôme</span>
               </label>
             </div>
             <div class="slider-row">
@@ -371,26 +398,32 @@
             </div>
           </div>
 
-          <!-- 3.1 Main tierce / Avatar de substitution -->
+          <!-- 3.1 Main / Pied tierce (Avatar de substitution) -->
           <div id="panel-hand" class="effect-panel" data-panel="hand" hidden>
             <div class="panel-header">
               <div class="panel-meta">
                 <div class="title-with-status">
-                  <span class="panel-title">Main tierce</span>
+                  <span id="hand-panel-title" class="panel-title">Main tierce</span>
                   <span id="hand-ai-status" class="status-chip">IA à la demande</span>
                 </div>
                 <span id="hand-panel-hint" class="panel-hint">Remplace ou recouvre la main par un avatar étranger</span>
               </div>
-              <label class="switch" for="toggle-hand">
-                <input type="checkbox" id="toggle-hand">
-                <span class="switch-track"></span>
-                <span class="sr-only">Activer Main tierce</span>
-              </label>
+              <div class="header-right-controls">
+                <div class="mini-segment" role="radiogroup" aria-label="Main ou Pied">
+                  <button type="button" id="effector-select-hand" class="mini-seg-btn is-selected" role="radio" aria-checked="true" data-effector="hand">Main</button>
+                  <button type="button" id="effector-select-foot" class="mini-seg-btn" role="radio" aria-checked="false" data-effector="foot">Pied</button>
+                </div>
+                <label class="switch" for="toggle-hand">
+                  <input type="checkbox" id="toggle-hand">
+                  <span class="switch-track"></span>
+                  <span class="sr-only">Activer Main ou Pied tierce</span>
+                </label>
+              </div>
             </div>
 
-            <div class="toggle-chip-grid" role="radiogroup" aria-label="Style de main virtuelle">
+            <div class="toggle-chip-grid" role="radiogroup" aria-label="Style d'avatar virtuel">
               <button type="button" id="style-hand-glove" class="toggle-chip style-chip" data-style="glove" aria-pressed="true">
-                <span class="chip-label">Gant sombre</span>
+                <span id="style-hand-glove-label" class="chip-label">Gant sombre</span>
                 <span class="chip-state">Tactile</span>
               </button>
               <button type="button" id="style-hand-cyber" class="toggle-chip style-chip" data-style="cyber" aria-pressed="false">
@@ -410,20 +443,20 @@
             </div>
           </div>
 
-          <!-- 3.2 Bras invisible / Gomme d'arrière-plan -->
+          <!-- 3.2 Bras / Jambe invisible (Gomme d'arrière-plan) -->
           <div id="panel-cloak" class="effect-panel" data-panel="cloak" hidden>
             <div class="panel-header">
               <div class="panel-meta">
                 <div class="title-with-status">
-                  <span class="panel-title">Bras invisible</span>
+                  <span id="cloak-panel-title" class="panel-title">Bras invisible</span>
                   <span id="cloak-bg-status" class="status-chip is-warn">Fond requis</span>
                 </div>
-                <span class="panel-hint">Capturez l'avant-bras immobile puis passez la main</span>
+                <span id="cloak-panel-hint" class="panel-hint">Capturez l'avant-bras immobile puis passez la main</span>
               </div>
               <label class="switch" for="toggle-cloak">
                 <input type="checkbox" id="toggle-cloak">
                 <span class="switch-track"></span>
-                <span class="sr-only">Activer Bras invisible</span>
+                <span class="sr-only">Activer le mode invisible</span>
               </label>
             </div>
 

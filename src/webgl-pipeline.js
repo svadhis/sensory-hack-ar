@@ -568,7 +568,7 @@ export class WebGLPipeline {
     gl.bindTexture(gl.TEXTURE_2D, null);
   }
 
-  _captureFrameToRing(source, now, effectiveDelayMs, hands) {
+  _captureFrameToRing(source, now, effectiveDelayMs, detections, effectorType) {
     const gl = this.gl;
 
     const desiredCapacity =
@@ -591,7 +591,8 @@ export class WebGLPipeline {
       slot = {
         tex: createTexture(gl, this.sourceWidth, this.sourceHeight),
         timestamp: now,
-        hands,
+        detections,
+        effectorType,
       };
       this.ringSlots.push(slot);
     } else {
@@ -603,7 +604,8 @@ export class WebGLPipeline {
       }
       slot = oldest;
       slot.timestamp = now;
-      slot.hands = hands;
+      slot.detections = detections;
+      slot.effectorType = effectorType;
     }
 
     gl.bindTexture(gl.TEXTURE_2D, slot.tex);
@@ -658,9 +660,10 @@ export class WebGLPipeline {
    * @param {number} srcHeight
    * @param {number} now
    * @param {object} state
-   * @param {Array<Array<{x: number, y: number, z: number}>>} liveHands
+   * @param {Array} liveDetections - Hand landmark arrays OR Foot pose objects
+   * @param {'hand' | 'foot'} effectorType
    */
-  render(source, srcWidth, srcHeight, now, state, liveHands = []) {
+  render(source, srcWidth, srcHeight, now, state, liveDetections = [], effectorType = 'hand') {
     if (srcWidth <= 0 || srcHeight <= 0) return;
 
     this.resizeCanvas();
@@ -679,26 +682,32 @@ export class WebGLPipeline {
     const texelX = 1.0 / this.sourceWidth;
     const texelY = 1.0 / this.sourceHeight;
 
-    // 1. Capture live frame + landmarks into dynamic Delay Ring Buffer (1.1)
+    // 1. Capture live frame + detections into dynamic Delay Ring Buffer (1.1)
     const effectiveDelayMs = state.delay.enabled ? state.delay.ms : 0;
-    this._captureFrameToRing(source, now, effectiveDelayMs, liveHands);
+    this._captureFrameToRing(source, now, effectiveDelayMs, liveDetections, effectorType);
     const delayedSlot = this._selectDelayedSlot(now, effectiveDelayMs);
     if (!delayedSlot) return;
 
     let currentTex = delayedSlot.tex;
-    let activeHands = delayedSlot.hands || [];
+    let activeDetections =
+      delayedSlot.effectorType === effectorType ? delayedSlot.detections || [] : [];
 
-    // 2. Stroboscope / Frame Drop (2.2) — latches frame & hands together
+    // 2. Stroboscope / Frame Drop (2.2) — latches frame & detections together
     if (state.strobe.enabled) {
       const intervalMs = 1000 / Math.max(2, Math.min(30, state.strobe.fps));
-      if (!this.holdInitialized || now - this.lastStrobeLatchTime >= intervalMs) {
+      if (
+        !this.holdInitialized ||
+        this.holdEffectorType !== effectorType ||
+        now - this.lastStrobeLatchTime >= intervalMs
+      ) {
         this._copyTextureToFbo(currentTex, this.holdTarget.fbo);
-        this.holdHands = activeHands;
+        this.holdHands = activeDetections;
+        this.holdEffectorType = effectorType;
         this.holdInitialized = true;
         this.lastStrobeLatchTime = now;
       }
       currentTex = this.holdTarget.tex;
-      activeHands = this.holdHands;
+      activeDetections = this.holdHands;
     } else {
       this.holdInitialized = false;
     }
@@ -751,27 +760,29 @@ export class WebGLPipeline {
       this.prevFrameInitialized = false;
     }
 
-    // 4. Level 3.2 Invisibility Cloak (+ Auto-Erase under offset Virtual Hand)
+    // 4. Level 3.2 Invisibility Cloak (+ Auto-Erase under offset Virtual Hand/Foot)
     const handEnabled = state.hand.enabled;
-    const hasOffsetHand = handEnabled && Math.abs(state.hand.offsetCm) > 0.05;
-    const autoEraseRealHand = hasOffsetHand && this.hasBackground && activeHands.length > 0;
-    const needsRealHandMask = (cloakActive && !useMotionMode) || autoEraseRealHand;
+    const hasOffsetEffector = handEnabled && Math.abs(state.hand.offsetCm) > 0.05;
+    const autoEraseRealEffector =
+      hasOffsetEffector && this.hasBackground && activeDetections.length > 0;
+    const needsRealMask = (cloakActive && !useMotionMode) || autoEraseRealEffector;
 
-    if (needsRealHandMask) {
+    if (needsRealMask) {
       const expansion = 0.85 + motionSensitivity * 0.55;
       const maskCanvas = this.handRenderer.renderMask(
-        activeHands,
+        activeDetections,
         this.sourceWidth,
         this.sourceHeight,
         'real',
         0,
         0,
-        cloakActive && !useMotionMode ? expansion : 1.05
+        cloakActive && !useMotionMode ? expansion : 1.05,
+        effectorType
       );
       this._uploadCanvasToTexture(maskCanvas, this.realHandMaskTex);
     }
 
-    if (cloakActive || autoEraseRealHand) {
+    if (cloakActive || autoEraseRealEffector) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.cloakTarget.fbo);
       gl.viewport(0, 0, this.sourceWidth, this.sourceHeight);
       gl.useProgram(this.cloakProgram);
@@ -795,7 +806,7 @@ export class WebGLPipeline {
       gl.uniform2f(this.cloakLocs.uTexelSize, texelX, texelY);
       gl.uniform1f(this.cloakLocs.uUseMotionMode, useMotionMode ? 1.0 : 0.0);
       gl.uniform1f(this.cloakLocs.uCloakActive, cloakActive ? 1.0 : 0.0);
-      gl.uniform1f(this.cloakLocs.uAutoEraseHand, autoEraseRealHand ? 1.0 : 0.0);
+      gl.uniform1f(this.cloakLocs.uAutoEraseHand, autoEraseRealEffector ? 1.0 : 0.0);
       gl.uniform1f(this.cloakLocs.uSensitivity, motionSensitivity);
 
       gl.bindVertexArray(this.vao);
@@ -805,35 +816,38 @@ export class WebGLPipeline {
       currentTex = this.cloakTarget.tex;
     }
 
-    // 5. Level 3.1 Virtual Hand Overlay (Gant sombre / Cyber / Flou)
-    if (handEnabled && activeHands.length > 0) {
+    // 5. Level 3.1 Virtual Effector Overlay (Hand OR Foot: Dark / Cyber / Frosted Blur)
+    if (handEnabled && activeDetections.length > 0) {
       const offsetInfo = this.handRenderer.computeOffset(
-        activeHands,
+        activeDetections,
         this.sourceWidth,
         this.sourceHeight,
-        state.hand.offsetCm
+        state.hand.offsetCm,
+        effectorType
       );
 
       const isBlurStyle = state.hand.style === 'blur';
       if (isBlurStyle) {
         const dispMask = this.handRenderer.renderMask(
-          activeHands,
+          activeDetections,
           this.sourceWidth,
           this.sourceHeight,
           'displaced',
           offsetInfo.offsetPxX,
           offsetInfo.offsetPxY,
-          1.05
+          1.05,
+          effectorType
         );
         this._uploadCanvasToTexture(dispMask, this.displacedHandMaskTex);
       } else {
         const overlayCanvas = this.handRenderer.renderOverlay(
-          activeHands,
+          activeDetections,
           this.sourceWidth,
           this.sourceHeight,
           state.hand.style,
           offsetInfo.offsetPxX,
-          offsetInfo.offsetPxY
+          offsetInfo.offsetPxY,
+          effectorType
         );
         this._uploadCanvasToTexture(overlayCanvas, this.handOverlayTex);
       }
@@ -859,7 +873,6 @@ export class WebGLPipeline {
       gl.uniform1i(this.virtualHandLocs.uDisplacedMask, 3);
 
       gl.uniform2f(this.virtualHandLocs.uTexelSize, texelX, texelY);
-      // Note: UNPACK_FLIP_Y_WEBGL=true means canvas +X matches UV +X, canvas +Y is UV -Y
       gl.uniform2f(this.virtualHandLocs.uOffsetUv, offsetInfo.offsetUvX, -offsetInfo.offsetUvY);
       gl.uniform1f(this.virtualHandLocs.uStyleMode, isBlurStyle ? 1.0 : 0.0);
 
@@ -870,7 +883,7 @@ export class WebGLPipeline {
       currentTex = this.virtualHandTarget.tex;
     }
 
-    // 6. Motion Echo / Ghost Arm (2.1) — ping-pong FBO persistence
+    // 6. Motion Echo / Ghost Arm/Leg (2.1) — ping-pong FBO persistence
     const echoIntensity = state.echo.enabled ? state.echo.intensity / 100 : 0;
     if (echoIntensity > 0.005) {
       if (!this.echoInitialized) {

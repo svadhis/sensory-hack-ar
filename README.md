@@ -15,9 +15,13 @@ Pipeline WebGL2 modulaire à effets entièrement combinables :
 * **Bras fantôme (`Fantôme`)** : persistance de traînée (`0–90 %`) via FBO *ping-pong* normalisé en framerate.
 * **Stroboscope (`Strobo`)** : cadence réduite (`2–30 FPS`) par gel de frame et landmarks dans un FBO dédié.
 
-### Niveau 3 — Vision par Ordinateur & RA
-* **Main tierce (`Main tierce`)** : suivi de main 21 points côté client via **MediaPipe Hand Landmarker** (chargement paresseux + filtrage One-Euro) avec 3 styles (`Gant sombre`, `Cyber/Robot`, `Flou/Anonyme` GPU) et **décalage spatial calibré en centimètres** (`-5.0` à `+5.0 cm` selon la largeur de paume) avec effacement automatique de la vraie main si le fond est capturé.
-* **Bras invisible (`Bras invisible`)** : capture de fond instantanée ou par retardateur `3s` mains libres, avec bascule entre **Gomme par mouvement** (différence YCbCr tolérante aux ombres + accumulateur de flux inter-frame GPU) et **Gomme IA** (masque de silhouette MediaPipe adouci).
+### Niveau 3 — Vision par Ordinateur & RA (Bras/Main & Jambe/Pied)
+* **Sélecteur `Bras / Main` ↔ `Jambe / Pied`** : disponible dès l'accueil et en cours de session ; adapte automatiquement les consignes, les libellés, le suivi IA et les avatars.
+* **Main tierce / Pied tierce** :
+  * Mode **Main** : suivi 21 points via **MediaPipe Hand Landmarker** + filtrage One-Euro (`Gant sombre`, `Cyber/Robot`, `Flou/Anonyme`).
+  * Mode **Pied** : suivi jambe/cheville/talon/orteils via **MediaPipe Pose Landmarker** + repli automatique par suivi de mouvement en gros plan (`Chaussette sombre`, `Cyber/Robot`, `Flou/Anonyme`).
+  * **Décalage spatial calibré en centimètres** (`-5.0` à `+5.0 cm`) avec effacement automatique du vrai membre si le fond est capturé.
+* **Bras / Jambe invisible** : capture de fond instantanée ou retardateur `3s` mains libres, avec bascule **Gomme par mouvement** (différence YCbCr + flux GPU) et **Gomme IA** (masque main ou pied/tibia).
 
 ## Lancer localement
 

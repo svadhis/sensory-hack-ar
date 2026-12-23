@@ -3,6 +3,7 @@ import { CameraManager } from './camera.js';
 import { WakeLockController } from './wakelock.js';
 import { DemoVideoSource } from './demo-source.js';
 import { HandTracker } from './hand-tracker.js';
+import { FootTracker } from './foot-tracker.js';
 
 const DEFAULT_FILTER_STATE = () => ({
   delay: { enabled: true, ms: 200 },
@@ -15,28 +16,36 @@ const DEFAULT_FILTER_STATE = () => ({
 });
 
 const HAND_STYLE_LABELS = {
-  glove: 'Gant',
-  cyber: 'Cyber',
-  blur: 'Flou',
+  hand: { glove: 'Gant', cyber: 'Cyber', blur: 'Flou' },
+  foot: { glove: 'Sombre', cyber: 'Cyber', blur: 'Flou' },
 };
 
 const appState = {
   screen: 'onboarding', // 'onboarding' | 'session'
   sourceMode: 'camera', // 'camera' | 'demo'
   facingMode: 'environment',
+  limbMode: 'arm', // 'arm' (Bras/Main) | 'leg' (Jambe/Pied)
   selectedEffect: 'delay',
   dockCollapsed: false,
   immersive: false,
   hasBackground: false,
-  aiStatus: 'idle', // 'idle' | 'loading' | 'ready' | 'error'
+  handAiStatus: 'idle', // 'idle' | 'loading' | 'ready' | 'error'
+  footAiStatus: 'idle',
   ...DEFAULT_FILTER_STATE(),
 };
+
+function currentEffectorType() {
+  return appState.limbMode === 'leg' ? 'foot' : 'hand';
+}
 
 // DOM References
 const dom = {
   app: document.getElementById('app'),
   onboardingScreen: document.getElementById('onboarding-screen'),
   sessionScreen: document.getElementById('session-screen'),
+  onboardingInstruction: document.getElementById('onboarding-instruction'),
+  limbSelectArm: document.getElementById('limb-select-arm'),
+  limbSelectLeg: document.getElementById('limb-select-leg'),
   camSelectBack: document.getElementById('camera-select-back'),
   camSelectFront: document.getElementById('camera-select-front'),
   btnStartCamera: document.getElementById('btn-start-camera'),
@@ -58,6 +67,7 @@ const dom = {
   btnExitImmersive: document.getElementById('btn-exit-immersive'),
   countdownOverlay: document.getElementById('countdown-overlay'),
   countdownNumber: document.getElementById('countdown-number'),
+  countdownCaption: document.getElementById('countdown-caption'),
   captureFlash: document.getElementById('capture-flash'),
   toast: document.getElementById('session-toast'),
 
@@ -65,6 +75,14 @@ const dom = {
   btnToggleDock: document.getElementById('btn-toggle-dock'),
   effectPills: Array.from(document.querySelectorAll('.effect-pill')),
   effectPanels: Array.from(document.querySelectorAll('.effect-panel')),
+
+  tabHandName: document.getElementById('tab-hand-name'),
+  tabCloakName: document.getElementById('tab-cloak-name'),
+  echoPanelTitle: document.getElementById('echo-panel-title'),
+  handPanelTitle: document.getElementById('hand-panel-title'),
+  styleHandGloveLabel: document.getElementById('style-hand-glove-label'),
+  cloakPanelTitle: document.getElementById('cloak-panel-title'),
+  cloakPanelHint: document.getElementById('cloak-panel-hint'),
 
   // Level 1 & 2 controls
   toggleDelay: document.getElementById('toggle-delay'),
@@ -91,8 +109,10 @@ const dom = {
   sliderStrobe: document.getElementById('slider-strobe'),
   outputStrobe: document.getElementById('output-strobe'),
 
-  // Level 3.1 Virtual Hand controls
+  // Level 3.1 Virtual Hand / Foot controls
   toggleHand: document.getElementById('toggle-hand'),
+  effectorSelectHand: document.getElementById('effector-select-hand'),
+  effectorSelectFoot: document.getElementById('effector-select-foot'),
   handAiStatus: document.getElementById('hand-ai-status'),
   handPanelHint: document.getElementById('hand-panel-hint'),
   handStyleButtons: Array.from(document.querySelectorAll('.style-chip')),
@@ -124,10 +144,20 @@ const wakeLock = new WakeLockController();
 const demoSource = new DemoVideoSource(640, 480);
 
 const handTracker = new HandTracker((status, detail) => {
-  appState.aiStatus = status;
+  appState.handAiStatus = status;
   syncUI();
   if (status === 'ready') {
     showToast('Suivi IA des mains prêt');
+  } else if (status === 'error' && detail) {
+    showToast(detail, 3200);
+  }
+});
+
+const footTracker = new FootTracker((status, detail) => {
+  appState.footAiStatus = status;
+  syncUI();
+  if (status === 'ready') {
+    showToast('Suivi IA jambe/pied prêt');
   } else if (status === 'error' && detail) {
     showToast(detail, 3200);
   }
@@ -172,19 +202,42 @@ function triggerCaptureFlash() {
 }
 
 /* ==========================================================================
-   Level 3 Helpers: Lazy Hand Tracker & Background Capture
+   Level 3 Helpers: Lazy Tracker (Hand or Foot) & Background Capture
    ========================================================================== */
 
-function needsHandTracking() {
+function needsEffectorTracking() {
   return (
     appState.hand.enabled ||
     (appState.cloak.enabled && !appState.cloak.motionMode)
   );
 }
 
-function maybeInitHandTracker() {
-  if (appState.sourceMode === 'camera' && needsHandTracking()) {
+function maybeInitActiveTracker() {
+  if (appState.sourceMode !== 'camera' || !needsEffectorTracking()) return;
+  if (currentEffectorType() === 'foot') {
+    footTracker.ensureInitialized();
+  } else {
     handTracker.ensureInitialized();
+  }
+}
+
+function setLimbMode(limbMode, notify = false) {
+  const next = limbMode === 'leg' ? 'leg' : 'arm';
+  const changed = appState.limbMode !== next;
+  appState.limbMode = next;
+  demoSource.setLimbMode(next);
+
+  if (changed && appState.sourceMode === 'demo' && appState.hasBackground) {
+    // Re-invalidate demo background when switching arm <-> leg scene
+    appState.hasBackground = false;
+    pipeline?.clearBackground();
+  }
+
+  maybeInitActiveTracker();
+  syncUI();
+
+  if (notify && changed) {
+    showToast(next === 'leg' ? 'Mode Jambe / Pied actif' : 'Mode Bras / Main actif');
   }
 }
 
@@ -202,7 +255,6 @@ function captureBackgroundNow() {
       );
     }
   } else {
-    // In simulation mode, capture the clean forearm-only background without the stroking hand
     const bgCanvas = demoSource.renderCleanBackground(now);
     ok = pipeline.captureBackground(bgCanvas, demoSource.width, demoSource.height);
   }
@@ -269,6 +321,38 @@ function isEffectActive(effectKey) {
 }
 
 function syncUI() {
+  const isLeg = appState.limbMode === 'leg';
+  const effector = currentEffectorType();
+
+  // Onboarding limb picker & instruction
+  dom.limbSelectArm.classList.toggle('is-selected', !isLeg);
+  dom.limbSelectArm.setAttribute('aria-checked', String(!isLeg));
+  dom.limbSelectLeg.classList.toggle('is-selected', isLeg);
+  dom.limbSelectLeg.setAttribute('aria-checked', String(isLeg));
+  dom.onboardingInstruction.innerHTML = isLeg
+    ? "Posez le téléphone sur un support face à votre jambe ou votre pied.<br>Regardez uniquement l'écran pendant l'expérience."
+    : "Posez le téléphone sur un support face à votre avant-bras.<br>Regardez uniquement l'écran pendant l'expérience.";
+
+  // Dynamic limb-aware labels across session UI
+  dom.tabHandName.textContent = isLeg ? 'Pied tierce' : 'Main tierce';
+  dom.tabCloakName.textContent = isLeg ? 'Jambe invisible' : 'Bras invisible';
+  dom.echoPanelTitle.textContent = isLeg ? 'Jambe fantôme' : 'Bras fantôme';
+  dom.handPanelTitle.textContent = isLeg ? 'Pied tierce' : 'Main tierce';
+  dom.styleHandGloveLabel.textContent = isLeg ? 'Chaussette' : 'Gant sombre';
+  dom.cloakPanelTitle.textContent = isLeg ? 'Jambe invisible' : 'Bras invisible';
+  dom.cloakPanelHint.textContent = isLeg
+    ? 'Capturez la jambe immobile puis passez le pied'
+    : "Capturez l'avant-bras immobile puis passez la main";
+  dom.countdownCaption.textContent = isLeg
+    ? 'Retirez le pied qui caresse…'
+    : 'Retirez la main qui caresse…';
+
+  // Inline Main | Pied toggle inside panel-hand
+  dom.effectorSelectHand.classList.toggle('is-selected', !isLeg);
+  dom.effectorSelectHand.setAttribute('aria-checked', String(!isLeg));
+  dom.effectorSelectFoot.classList.toggle('is-selected', isLeg);
+  dom.effectorSelectFoot.setAttribute('aria-checked', String(isLeg));
+
   // 1.1 Delay
   dom.toggleDelay.checked = appState.delay.enabled;
   dom.sliderDelay.value = String(appState.delay.ms);
@@ -318,7 +402,7 @@ function syncUI() {
   dom.outputStrobe.textContent = `${appState.strobe.fps} FPS`;
   badges.strobe.textContent = isEffectActive('strobe') ? `${appState.strobe.fps} FPS` : 'Off';
 
-  // 3.1 Virtual Hand
+  // 3.1 Virtual Hand / Foot
   dom.toggleHand.checked = appState.hand.enabled;
   dom.sliderHandOffset.value = String(appState.hand.offsetCm);
   const cm = appState.hand.offsetCm;
@@ -327,35 +411,40 @@ function syncUI() {
     btn.setAttribute('aria-pressed', String(btn.dataset.style === appState.hand.style));
   }
   if (appState.hand.enabled) {
-    const styleLabel = HAND_STYLE_LABELS[appState.hand.style] || 'On';
+    const styleLabel = HAND_STYLE_LABELS[effector][appState.hand.style] || 'On';
     badges.hand.textContent =
       Math.abs(cm) > 0.05 ? `${styleLabel} ${cm > 0 ? '+' : ''}${cm.toFixed(0)}cm` : styleLabel;
   } else {
     badges.hand.textContent = 'Off';
   }
 
-  // AI status chip
+  // AI status chip for active effector
+  const activeAiStatus = isLeg ? appState.footAiStatus : appState.handAiStatus;
   dom.handAiStatus.classList.remove('is-ready', 'is-warn', 'is-error');
   if (appState.sourceMode === 'demo') {
-    dom.handAiStatus.textContent = 'Simulation 21 pts';
+    dom.handAiStatus.textContent = isLeg ? 'Sim pied' : 'Sim 21 pts';
     dom.handAiStatus.classList.add('is-ready');
-  } else if (appState.aiStatus === 'ready') {
-    dom.handAiStatus.textContent = 'IA prête';
+  } else if (activeAiStatus === 'ready') {
+    dom.handAiStatus.textContent = isLeg ? 'IA Pose' : 'IA prête';
     dom.handAiStatus.classList.add('is-ready');
-  } else if (appState.aiStatus === 'loading') {
-    dom.handAiStatus.textContent = 'Chargement IA…';
+  } else if (activeAiStatus === 'loading') {
+    dom.handAiStatus.textContent = 'Chargement…';
     dom.handAiStatus.classList.add('is-warn');
-  } else if (appState.aiStatus === 'error') {
-    dom.handAiStatus.textContent = 'IA indisponible';
-    dom.handAiStatus.classList.add('is-error');
+  } else if (activeAiStatus === 'error') {
+    dom.handAiStatus.textContent = isLeg ? 'Repli mvt' : 'IA off';
+    dom.handAiStatus.classList.add(isLeg ? 'is-warn' : 'is-error');
   } else {
-    dom.handAiStatus.textContent = 'IA à la demande';
+    dom.handAiStatus.textContent = 'IA prête';
   }
 
   dom.handPanelHint.textContent =
     Math.abs(cm) > 0.05 && !appState.hasBackground
-      ? 'Astuce : capturez le fond pour masquer la vraie main'
-      : 'Remplace ou recouvre la main par un avatar étranger';
+      ? isLeg
+        ? 'Astuce : capturez le fond pour masquer le vrai pied'
+        : 'Astuce : capturez le fond pour masquer la vraie main'
+      : isLeg
+        ? 'Remplace ou recouvre le pied par un avatar étranger'
+        : 'Remplace ou recouvre la main par un avatar étranger';
 
   // 3.2 Invisibility Cloak
   dom.toggleCloak.checked = appState.cloak.enabled;
@@ -427,6 +516,7 @@ function enterSession(mode) {
   appState.screen = 'session';
   appState.sourceMode = mode;
   appState.hasBackground = false;
+  demoSource.setLimbMode(appState.limbMode);
   dom.app.dataset.screen = 'session';
   dom.onboardingScreen.hidden = true;
   dom.sessionScreen.hidden = false;
@@ -446,30 +536,39 @@ function startRenderLoop() {
     rafId = requestAnimationFrame(tick);
 
     try {
-      const trackHands = needsHandTracking();
+      const trackActive = needsEffectorTracking();
+      const effector = currentEffectorType();
 
       if (appState.sourceMode === 'camera') {
         if (dom.video.readyState >= 2 && dom.video.videoWidth > 0) {
-          const hands = trackHands ? handTracker.detectVideo(dom.video, now) : [];
+          let detections = [];
+          if (trackActive) {
+            detections =
+              effector === 'foot'
+                ? footTracker.detectVideo(dom.video, now)
+                : handTracker.detectVideo(dom.video, now);
+          }
           pipeline.render(
             dom.video,
             dom.video.videoWidth,
             dom.video.videoHeight,
             now,
             appState,
-            hands
+            detections,
+            effector
           );
         }
       } else {
         const frameCanvas = demoSource.update(now);
-        const hands = trackHands ? demoSource.getSyntheticHands() : [];
+        const detections = trackActive ? demoSource.getSyntheticDetections(effector) : [];
         pipeline.render(
           frameCanvas,
           demoSource.width,
           demoSource.height,
           now,
           appState,
-          hands
+          detections,
+          effector
         );
       }
     } catch (err) {
@@ -502,6 +601,8 @@ function setFacingChoice(facing) {
   dom.camSelectFront.setAttribute('aria-checked', String(!isBack));
 }
 
+dom.limbSelectArm.addEventListener('click', () => setLimbMode('arm', false));
+dom.limbSelectLeg.addEventListener('click', () => setLimbMode('leg', false));
 dom.camSelectBack.addEventListener('click', () => setFacingChoice('environment'));
 dom.camSelectFront.addEventListener('click', () => setFacingChoice('user'));
 
@@ -513,9 +614,9 @@ dom.btnStartCamera.addEventListener('click', async () => {
     await cameraManager.start(appState.facingMode);
     enterSession('camera');
     showToast(
-      appState.facingMode === 'environment'
-        ? 'Caméra arrière active'
-        : 'Caméra frontale active'
+      appState.limbMode === 'leg'
+        ? 'Mode Jambe / Pied · Caméra active'
+        : 'Mode Bras / Main · Caméra active'
     );
   } catch (err) {
     showOnboardingError(err.message || "Impossible d'activer la caméra.");
@@ -530,7 +631,11 @@ dom.btnStartDemo.addEventListener('click', () => {
     ensurePipeline();
     demoSource.facingMode = appState.facingMode;
     enterSession('demo');
-    showToast('Mode simulation actif · Niveaux 1, 2 & 3 prêts');
+    showToast(
+      appState.limbMode === 'leg'
+        ? 'Simulation Jambe / Pied prête'
+        : 'Simulation Bras / Main prête'
+    );
   } catch (err) {
     showOnboardingError(err.message || "Erreur d'initialisation WebGL2.");
   }
@@ -562,6 +667,7 @@ dom.btnSwitchCamera.addEventListener('click', async () => {
     appState.hasBackground = false;
     pipeline?.clearBackground();
     handTracker.reset();
+    footTracker.reset();
     syncUI();
     showToast(
       info.facingMode === 'environment' ? 'Caméra arrière' : 'Caméra frontale'
@@ -748,10 +854,13 @@ dom.sliderStrobe.addEventListener('input', () => {
   syncUI();
 });
 
-// 3.1 Virtual Hand Overlay
+// 3.1 Virtual Hand / Foot Overlay
+dom.effectorSelectHand.addEventListener('click', () => setLimbMode('arm', true));
+dom.effectorSelectFoot.addEventListener('click', () => setLimbMode('leg', true));
+
 dom.toggleHand.addEventListener('change', () => {
   appState.hand.enabled = dom.toggleHand.checked;
-  maybeInitHandTracker();
+  maybeInitActiveTracker();
   syncUI();
 });
 
@@ -760,7 +869,7 @@ for (const btn of dom.handStyleButtons) {
     appState.hand.style = btn.dataset.style;
     if (!appState.hand.enabled) {
       appState.hand.enabled = true;
-      maybeInitHandTracker();
+      maybeInitActiveTracker();
     }
     syncUI();
   });
@@ -770,7 +879,7 @@ dom.sliderHandOffset.addEventListener('input', () => {
   appState.hand.offsetCm = Number(dom.sliderHandOffset.value);
   if (!appState.hand.enabled) {
     appState.hand.enabled = true;
-    maybeInitHandTracker();
+    maybeInitActiveTracker();
   }
   syncUI();
 });
@@ -778,21 +887,28 @@ dom.sliderHandOffset.addEventListener('input', () => {
 // 3.2 Invisibility Cloak
 dom.toggleCloak.addEventListener('change', () => {
   appState.cloak.enabled = dom.toggleCloak.checked;
-  maybeInitHandTracker();
+  maybeInitActiveTracker();
   if (appState.cloak.enabled && !appState.hasBackground) {
-    showToast('Capturez le fond sans la main pour activer la gomme', 2600);
+    showToast(
+      appState.limbMode === 'leg'
+        ? 'Capturez le fond sans le pied pour activer la gomme'
+        : 'Capturez le fond sans la main pour activer la gomme',
+      2600
+    );
   }
   syncUI();
 });
 
 dom.toggleCloakMotion.addEventListener('change', () => {
   appState.cloak.motionMode = dom.toggleCloakMotion.checked;
-  maybeInitHandTracker();
+  maybeInitActiveTracker();
   syncUI();
   showToast(
     appState.cloak.motionMode
       ? 'Mode gomme par mouvement (GPU)'
-      : 'Mode gomme IA (détection main)'
+      : appState.limbMode === 'leg'
+        ? 'Mode gomme IA (détection pied)'
+        : 'Mode gomme IA (détection main)'
   );
 });
 
@@ -815,6 +931,7 @@ window.addEventListener('pagehide', () => {
   cameraManager.stop();
   wakeLock.disable();
   handTracker.dispose();
+  footTracker.dispose();
 });
 
 syncUI();

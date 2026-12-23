@@ -971,6 +971,40 @@ input[type="range"]::-moz-range-thumb {
   min-width: 0;
 }
 
+.header-right-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mini-segment {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface-solid);
+  border: 1px solid var(--border-subtle);
+}
+
+.mini-seg-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.mini-seg-btn.is-selected {
+  background: var(--bg-interactive);
+  color: var(--text-primary);
+}
+
 .status-chip {
   flex-shrink: 0;
   padding: 2px 8px;
