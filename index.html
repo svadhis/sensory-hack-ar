@@ -131,6 +131,17 @@
 
           <button
             type="button"
+            id="btn-capture-bg-hud"
+            class="pill-btn"
+            title="Capturer le fond (pour Bras invisible)"
+            aria-label="Capturer le fond"
+          >
+            <span id="bg-captured-dot" class="mini-dot" aria-hidden="true"></span>
+            <span>Fond</span>
+          </button>
+
+          <button
+            type="button"
             id="btn-switch-camera"
             class="icon-btn"
             title="Changer de caméra"
@@ -162,6 +173,15 @@
           </button>
         </div>
       </header>
+
+      <!-- Compte à rebours visuel pour la capture du fond mains libres -->
+      <div id="countdown-overlay" class="countdown-overlay" aria-live="assertive" hidden>
+        <span id="countdown-number" class="countdown-number">3</span>
+        <span class="countdown-caption">Retirez la main qui caresse…</span>
+      </div>
+
+      <!-- Flash discret à la capture du fond -->
+      <div id="capture-flash" class="capture-flash" aria-hidden="true"></div>
 
       <!-- Bouton discret de sortie du mode immersif (apparaît au tap) -->
       <button
@@ -222,6 +242,18 @@
             <span class="pill-dot" aria-hidden="true"></span>
             <span class="pill-name">Strobo</span>
             <span class="pill-value" data-badge="strobe">Off</span>
+          </button>
+
+          <button type="button" id="tab-hand" class="effect-pill" data-effect="hand" aria-controls="panel-hand">
+            <span class="pill-dot" aria-hidden="true"></span>
+            <span class="pill-name">Main tierce</span>
+            <span class="pill-value" data-badge="hand">Off</span>
+          </button>
+
+          <button type="button" id="tab-cloak" class="effect-pill" data-effect="cloak" aria-controls="panel-cloak">
+            <span class="pill-dot" aria-hidden="true"></span>
+            <span class="pill-name">Bras invisible</span>
+            <span class="pill-value" data-badge="cloak">Off</span>
           </button>
         </nav>
 
@@ -336,6 +368,88 @@
               <label class="slider-label" for="slider-strobe">Cadence</label>
               <input type="range" id="slider-strobe" min="2" max="30" step="1" value="8">
               <output id="output-strobe" class="slider-output" for="slider-strobe">8 FPS</output>
+            </div>
+          </div>
+
+          <!-- 3.1 Main tierce / Avatar de substitution -->
+          <div id="panel-hand" class="effect-panel" data-panel="hand" hidden>
+            <div class="panel-header">
+              <div class="panel-meta">
+                <div class="title-with-status">
+                  <span class="panel-title">Main tierce</span>
+                  <span id="hand-ai-status" class="status-chip">IA à la demande</span>
+                </div>
+                <span id="hand-panel-hint" class="panel-hint">Remplace ou recouvre la main par un avatar étranger</span>
+              </div>
+              <label class="switch" for="toggle-hand">
+                <input type="checkbox" id="toggle-hand">
+                <span class="switch-track"></span>
+                <span class="sr-only">Activer Main tierce</span>
+              </label>
+            </div>
+
+            <div class="toggle-chip-grid" role="radiogroup" aria-label="Style de main virtuelle">
+              <button type="button" id="style-hand-glove" class="toggle-chip style-chip" data-style="glove" aria-pressed="true">
+                <span class="chip-label">Gant sombre</span>
+                <span class="chip-state">Tactile</span>
+              </button>
+              <button type="button" id="style-hand-cyber" class="toggle-chip style-chip" data-style="cyber" aria-pressed="false">
+                <span class="chip-label">Cyber/Robot</span>
+                <span class="chip-state">Articulé</span>
+              </button>
+              <button type="button" id="style-hand-blur" class="toggle-chip style-chip" data-style="blur" aria-pressed="false">
+                <span class="chip-label">Flou/Anonyme</span>
+                <span class="chip-state">Dépoli</span>
+              </button>
+            </div>
+
+            <div class="slider-row">
+              <label class="slider-label" for="slider-hand-offset">Décalage</label>
+              <input type="range" id="slider-hand-offset" min="-5" max="5" step="0.5" value="0">
+              <output id="output-hand-offset" class="slider-output" for="slider-hand-offset">0.0 cm</output>
+            </div>
+          </div>
+
+          <!-- 3.2 Bras invisible / Gomme d'arrière-plan -->
+          <div id="panel-cloak" class="effect-panel" data-panel="cloak" hidden>
+            <div class="panel-header">
+              <div class="panel-meta">
+                <div class="title-with-status">
+                  <span class="panel-title">Bras invisible</span>
+                  <span id="cloak-bg-status" class="status-chip is-warn">Fond requis</span>
+                </div>
+                <span class="panel-hint">Capturez l'avant-bras immobile puis passez la main</span>
+              </div>
+              <label class="switch" for="toggle-cloak">
+                <input type="checkbox" id="toggle-cloak">
+                <span class="switch-track"></span>
+                <span class="sr-only">Activer Bras invisible</span>
+              </label>
+            </div>
+
+            <div class="action-bar-row">
+              <button type="button" id="btn-capture-bg" class="action-btn-primary">
+                <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                  <circle cx="12" cy="13" r="4"></circle>
+                </svg>
+                <span>Capturer le fond</span>
+              </button>
+
+              <button type="button" id="btn-capture-bg-timer" class="action-btn-secondary" title="Capture automatique dans 3 secondes">
+                <span>3s</span>
+              </button>
+
+              <label class="inline-toggle" for="toggle-cloak-motion">
+                <input type="checkbox" id="toggle-cloak-motion" checked>
+                <span class="inline-toggle-pill">Gomme mouvement</span>
+              </label>
+            </div>
+
+            <div class="slider-row">
+              <label class="slider-label" for="slider-cloak-sensitivity">Sensibilité</label>
+              <input type="range" id="slider-cloak-sensitivity" min="15" max="90" step="5" value="55">
+              <output id="output-cloak-sensitivity" class="slider-output" for="slider-cloak-sensitivity">55 %</output>
             </div>
           </div>
         </div>

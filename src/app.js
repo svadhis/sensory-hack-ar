@@ -2,6 +2,7 @@ import { WebGLPipeline } from './webgl-pipeline.js';
 import { CameraManager } from './camera.js';
 import { WakeLockController } from './wakelock.js';
 import { DemoVideoSource } from './demo-source.js';
+import { HandTracker } from './hand-tracker.js';
 
 const DEFAULT_FILTER_STATE = () => ({
   delay: { enabled: true, ms: 200 },
@@ -9,7 +10,15 @@ const DEFAULT_FILTER_STATE = () => ({
   offset: { zoom: 1.0, x: 0, y: 0 },
   echo: { enabled: false, intensity: 65 },
   strobe: { enabled: false, fps: 8 },
+  hand: { enabled: false, style: 'glove', offsetCm: 0 },
+  cloak: { enabled: false, motionMode: true, sensitivity: 55 },
 });
+
+const HAND_STYLE_LABELS = {
+  glove: 'Gant',
+  cyber: 'Cyber',
+  blur: 'Flou',
+};
 
 const appState = {
   screen: 'onboarding', // 'onboarding' | 'session'
@@ -18,6 +27,8 @@ const appState = {
   selectedEffect: 'delay',
   dockCollapsed: false,
   immersive: false,
+  hasBackground: false,
+  aiStatus: 'idle', // 'idle' | 'loading' | 'ready' | 'error'
   ...DEFAULT_FILTER_STATE(),
 };
 
@@ -40,9 +51,14 @@ const dom = {
   fpsReadout: document.getElementById('fps-readout'),
   activeCountBadge: document.getElementById('active-count-badge'),
   btnResetAll: document.getElementById('btn-reset-all'),
+  btnCaptureBgHud: document.getElementById('btn-capture-bg-hud'),
+  bgCapturedDot: document.getElementById('bg-captured-dot'),
   btnSwitchCamera: document.getElementById('btn-switch-camera'),
   btnImmersive: document.getElementById('btn-immersive'),
   btnExitImmersive: document.getElementById('btn-exit-immersive'),
+  countdownOverlay: document.getElementById('countdown-overlay'),
+  countdownNumber: document.getElementById('countdown-number'),
+  captureFlash: document.getElementById('capture-flash'),
   toast: document.getElementById('session-toast'),
 
   controlDock: document.getElementById('control-dock'),
@@ -50,7 +66,7 @@ const dom = {
   effectPills: Array.from(document.querySelectorAll('.effect-pill')),
   effectPanels: Array.from(document.querySelectorAll('.effect-panel')),
 
-  // Filter controls
+  // Level 1 & 2 controls
   toggleDelay: document.getElementById('toggle-delay'),
   sliderDelay: document.getElementById('slider-delay'),
   outputDelay: document.getElementById('output-delay'),
@@ -74,6 +90,23 @@ const dom = {
   toggleStrobe: document.getElementById('toggle-strobe'),
   sliderStrobe: document.getElementById('slider-strobe'),
   outputStrobe: document.getElementById('output-strobe'),
+
+  // Level 3.1 Virtual Hand controls
+  toggleHand: document.getElementById('toggle-hand'),
+  handAiStatus: document.getElementById('hand-ai-status'),
+  handPanelHint: document.getElementById('hand-panel-hint'),
+  handStyleButtons: Array.from(document.querySelectorAll('.style-chip')),
+  sliderHandOffset: document.getElementById('slider-hand-offset'),
+  outputHandOffset: document.getElementById('output-hand-offset'),
+
+  // Level 3.2 Invisibility Cloak controls
+  toggleCloak: document.getElementById('toggle-cloak'),
+  cloakBgStatus: document.getElementById('cloak-bg-status'),
+  btnCaptureBg: document.getElementById('btn-capture-bg'),
+  btnCaptureBgTimer: document.getElementById('btn-capture-bg-timer'),
+  toggleCloakMotion: document.getElementById('toggle-cloak-motion'),
+  sliderCloakSensitivity: document.getElementById('slider-cloak-sensitivity'),
+  outputCloakSensitivity: document.getElementById('output-cloak-sensitivity'),
 };
 
 const badges = {
@@ -82,11 +115,23 @@ const badges = {
   offset: document.querySelector('[data-badge="offset"]'),
   echo: document.querySelector('[data-badge="echo"]'),
   strobe: document.querySelector('[data-badge="strobe"]'),
+  hand: document.querySelector('[data-badge="hand"]'),
+  cloak: document.querySelector('[data-badge="cloak"]'),
 };
 
 const cameraManager = new CameraManager(dom.video);
 const wakeLock = new WakeLockController();
 const demoSource = new DemoVideoSource(640, 480);
+
+const handTracker = new HandTracker((status, detail) => {
+  appState.aiStatus = status;
+  syncUI();
+  if (status === 'ready') {
+    showToast('Suivi IA des mains prêt');
+  } else if (status === 'error' && detail) {
+    showToast(detail, 3200);
+  }
+});
 
 let pipeline = null;
 let rafId = 0;
@@ -94,6 +139,7 @@ let fpsFrames = 0;
 let fpsLastSample = 0;
 let toastTimer = 0;
 let exitPillTimer = 0;
+let countdownTimer = 0;
 
 /* ==========================================================================
    Toast & Feedback Helpers
@@ -116,6 +162,77 @@ function showOnboardingError(message) {
 function clearOnboardingError() {
   dom.errorBanner.hidden = true;
   dom.errorBanner.textContent = '';
+}
+
+function triggerCaptureFlash() {
+  dom.captureFlash.classList.add('is-flashing');
+  window.setTimeout(() => {
+    dom.captureFlash.classList.remove('is-flashing');
+  }, 90);
+}
+
+/* ==========================================================================
+   Level 3 Helpers: Lazy Hand Tracker & Background Capture
+   ========================================================================== */
+
+function needsHandTracking() {
+  return (
+    appState.hand.enabled ||
+    (appState.cloak.enabled && !appState.cloak.motionMode)
+  );
+}
+
+function maybeInitHandTracker() {
+  if (appState.sourceMode === 'camera' && needsHandTracking()) {
+    handTracker.ensureInitialized();
+  }
+}
+
+function captureBackgroundNow() {
+  if (!pipeline) return;
+  const now = performance.now();
+  let ok = false;
+
+  if (appState.sourceMode === 'camera') {
+    if (dom.video.readyState >= 2 && dom.video.videoWidth > 0) {
+      ok = pipeline.captureBackground(
+        dom.video,
+        dom.video.videoWidth,
+        dom.video.videoHeight
+      );
+    }
+  } else {
+    // In simulation mode, capture the clean forearm-only background without the stroking hand
+    const bgCanvas = demoSource.renderCleanBackground(now);
+    ok = pipeline.captureBackground(bgCanvas, demoSource.width, demoSource.height);
+  }
+
+  if (ok) {
+    appState.hasBackground = true;
+    triggerCaptureFlash();
+    syncUI();
+    showToast('Fond capturé');
+  } else {
+    showToast('Flux vidéo non prêt pour la capture');
+  }
+}
+
+function startBackgroundCountdown() {
+  window.clearInterval(countdownTimer);
+  let remaining = 3;
+  dom.countdownNumber.textContent = String(remaining);
+  dom.countdownOverlay.hidden = false;
+
+  countdownTimer = window.setInterval(() => {
+    remaining -= 1;
+    if (remaining > 0) {
+      dom.countdownNumber.textContent = String(remaining);
+    } else {
+      window.clearInterval(countdownTimer);
+      dom.countdownOverlay.hidden = true;
+      captureBackgroundNow();
+    }
+  }, 1000);
 }
 
 /* ==========================================================================
@@ -142,19 +259,23 @@ function isEffectActive(effectKey) {
       return appState.echo.enabled && appState.echo.intensity > 0;
     case 'strobe':
       return appState.strobe.enabled;
+    case 'hand':
+      return appState.hand.enabled;
+    case 'cloak':
+      return appState.cloak.enabled;
     default:
       return false;
   }
 }
 
 function syncUI() {
-  // Delay controls
+  // 1.1 Delay
   dom.toggleDelay.checked = appState.delay.enabled;
   dom.sliderDelay.value = String(appState.delay.ms);
   dom.outputDelay.textContent = `${appState.delay.ms} ms`;
   badges.delay.textContent = isEffectActive('delay') ? `${appState.delay.ms} ms` : 'Off';
 
-  // Mirror controls
+  // 1.2 Mirror
   const mirrorChips = [
     [dom.toggleMirrorH, appState.mirror.horizontal, 'H'],
     [dom.toggleMirrorV, appState.mirror.vertical, 'V'],
@@ -168,7 +289,7 @@ function syncUI() {
   }
   badges.mirror.textContent = activeMirrorTags.length > 0 ? activeMirrorTags.join('+') : 'Off';
 
-  // Offset & Zoom controls
+  // 1.3 Offset & Zoom
   dom.sliderZoom.value = String(appState.offset.zoom);
   dom.outputZoom.textContent = `${appState.offset.zoom.toFixed(2)}×`;
   dom.sliderOffsetX.value = String(appState.offset.x);
@@ -185,17 +306,82 @@ function syncUI() {
     badges.offset.textContent = parts.join('·');
   }
 
-  // Motion Echo controls
+  // 2.1 Echo
   dom.toggleEcho.checked = appState.echo.enabled;
   dom.sliderEcho.value = String(appState.echo.intensity);
   dom.outputEcho.textContent = `${appState.echo.intensity} %`;
   badges.echo.textContent = isEffectActive('echo') ? `${appState.echo.intensity} %` : 'Off';
 
-  // Stroboscope controls
+  // 2.2 Strobe
   dom.toggleStrobe.checked = appState.strobe.enabled;
   dom.sliderStrobe.value = String(appState.strobe.fps);
   dom.outputStrobe.textContent = `${appState.strobe.fps} FPS`;
   badges.strobe.textContent = isEffectActive('strobe') ? `${appState.strobe.fps} FPS` : 'Off';
+
+  // 3.1 Virtual Hand
+  dom.toggleHand.checked = appState.hand.enabled;
+  dom.sliderHandOffset.value = String(appState.hand.offsetCm);
+  const cm = appState.hand.offsetCm;
+  dom.outputHandOffset.textContent = `${cm > 0 ? '+' : ''}${cm.toFixed(1)} cm`;
+  for (const btn of dom.handStyleButtons) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.style === appState.hand.style));
+  }
+  if (appState.hand.enabled) {
+    const styleLabel = HAND_STYLE_LABELS[appState.hand.style] || 'On';
+    badges.hand.textContent =
+      Math.abs(cm) > 0.05 ? `${styleLabel} ${cm > 0 ? '+' : ''}${cm.toFixed(0)}cm` : styleLabel;
+  } else {
+    badges.hand.textContent = 'Off';
+  }
+
+  // AI status chip
+  dom.handAiStatus.classList.remove('is-ready', 'is-warn', 'is-error');
+  if (appState.sourceMode === 'demo') {
+    dom.handAiStatus.textContent = 'Simulation 21 pts';
+    dom.handAiStatus.classList.add('is-ready');
+  } else if (appState.aiStatus === 'ready') {
+    dom.handAiStatus.textContent = 'IA prête';
+    dom.handAiStatus.classList.add('is-ready');
+  } else if (appState.aiStatus === 'loading') {
+    dom.handAiStatus.textContent = 'Chargement IA…';
+    dom.handAiStatus.classList.add('is-warn');
+  } else if (appState.aiStatus === 'error') {
+    dom.handAiStatus.textContent = 'IA indisponible';
+    dom.handAiStatus.classList.add('is-error');
+  } else {
+    dom.handAiStatus.textContent = 'IA à la demande';
+  }
+
+  dom.handPanelHint.textContent =
+    Math.abs(cm) > 0.05 && !appState.hasBackground
+      ? 'Astuce : capturez le fond pour masquer la vraie main'
+      : 'Remplace ou recouvre la main par un avatar étranger';
+
+  // 3.2 Invisibility Cloak
+  dom.toggleCloak.checked = appState.cloak.enabled;
+  dom.toggleCloakMotion.checked = appState.cloak.motionMode;
+  dom.sliderCloakSensitivity.value = String(appState.cloak.sensitivity);
+  dom.outputCloakSensitivity.textContent = `${appState.cloak.sensitivity} %`;
+
+  dom.bgCapturedDot.classList.toggle('is-ready', appState.hasBackground);
+  dom.cloakBgStatus.classList.remove('is-ready', 'is-warn');
+  if (appState.hasBackground) {
+    dom.cloakBgStatus.textContent = 'Fond prêt';
+    dom.cloakBgStatus.classList.add('is-ready');
+  } else {
+    dom.cloakBgStatus.textContent = 'Fond requis';
+    dom.cloakBgStatus.classList.add('is-warn');
+  }
+
+  if (appState.cloak.enabled) {
+    badges.cloak.textContent = !appState.hasBackground
+      ? 'Fond?'
+      : appState.cloak.motionMode
+        ? 'Mvt'
+        : 'IA';
+  } else {
+    badges.cloak.textContent = 'Off';
+  }
 
   // Pills active/selected states & active counter
   let activeCount = 0;
@@ -240,6 +426,7 @@ function ensurePipeline() {
 function enterSession(mode) {
   appState.screen = 'session';
   appState.sourceMode = mode;
+  appState.hasBackground = false;
   dom.app.dataset.screen = 'session';
   dom.onboardingScreen.hidden = true;
   dom.sessionScreen.hidden = false;
@@ -259,19 +446,31 @@ function startRenderLoop() {
     rafId = requestAnimationFrame(tick);
 
     try {
+      const trackHands = needsHandTracking();
+
       if (appState.sourceMode === 'camera') {
         if (dom.video.readyState >= 2 && dom.video.videoWidth > 0) {
+          const hands = trackHands ? handTracker.detectVideo(dom.video, now) : [];
           pipeline.render(
             dom.video,
             dom.video.videoWidth,
             dom.video.videoHeight,
             now,
-            appState
+            appState,
+            hands
           );
         }
       } else {
         const frameCanvas = demoSource.update(now);
-        pipeline.render(frameCanvas, demoSource.width, demoSource.height, now, appState);
+        const hands = trackHands ? demoSource.getSyntheticHands() : [];
+        pipeline.render(
+          frameCanvas,
+          demoSource.width,
+          demoSource.height,
+          now,
+          appState,
+          hands
+        );
       }
     } catch (err) {
       console.error('Pipeline render error:', err);
@@ -331,7 +530,7 @@ dom.btnStartDemo.addEventListener('click', () => {
     ensurePipeline();
     demoSource.facingMode = appState.facingMode;
     enterSession('demo');
-    showToast('Mode simulation actif · Testez les filtres');
+    showToast('Mode simulation actif · Niveaux 1, 2 & 3 prêts');
   } catch (err) {
     showOnboardingError(err.message || "Erreur d'initialisation WebGL2.");
   }
@@ -341,10 +540,17 @@ dom.btnStartDemo.addEventListener('click', () => {
    Event Wiring — Session Top HUD & Immersive Mode
    ========================================================================== */
 
+dom.btnCaptureBgHud.addEventListener('click', captureBackgroundNow);
+dom.btnCaptureBg.addEventListener('click', captureBackgroundNow);
+dom.btnCaptureBgTimer.addEventListener('click', startBackgroundCountdown);
+
 dom.btnSwitchCamera.addEventListener('click', async () => {
   if (appState.sourceMode === 'demo') {
     const next = demoSource.toggleFacing();
     appState.facingMode = next;
+    appState.hasBackground = false;
+    pipeline?.clearBackground();
+    syncUI();
     showToast(next === 'environment' ? 'Simulation : vue arrière' : 'Simulation : vue frontale');
     return;
   }
@@ -353,6 +559,10 @@ dom.btnSwitchCamera.addEventListener('click', async () => {
   try {
     const info = await cameraManager.toggleFacing();
     appState.facingMode = info.facingMode;
+    appState.hasBackground = false;
+    pipeline?.clearBackground();
+    handTracker.reset();
+    syncUI();
     showToast(
       info.facingMode === 'environment' ? 'Caméra arrière' : 'Caméra frontale'
     );
@@ -370,6 +580,8 @@ dom.btnResetAll.addEventListener('click', () => {
   appState.offset = defaults.offset;
   appState.echo = defaults.echo;
   appState.strobe = defaults.strobe;
+  appState.hand = defaults.hand;
+  appState.cloak = defaults.cloak;
   syncUI();
   showToast('Filtres réinitialisés');
 });
@@ -415,7 +627,6 @@ dom.btnToggleDock.addEventListener('click', () => {
   syncUI();
 });
 
-// Simple vertical touch swipe on dock handle
 let handleTouchStartY = null;
 dom.btnToggleDock.addEventListener(
   'touchstart',
@@ -442,13 +653,9 @@ dom.btnToggleDock.addEventListener(
 for (const pill of dom.effectPills) {
   pill.addEventListener('click', () => {
     const key = pill.dataset.effect;
-    if (appState.selectedEffect === key && appState.dockCollapsed) {
+    appState.selectedEffect = key;
+    if (appState.dockCollapsed) {
       appState.dockCollapsed = false;
-    } else {
-      appState.selectedEffect = key;
-      if (appState.dockCollapsed) {
-        appState.dockCollapsed = false;
-      }
     }
     syncUI();
     pill.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
@@ -456,7 +663,7 @@ for (const pill of dom.effectPills) {
 }
 
 /* ==========================================================================
-   Event Wiring — Filter Controls (Level 1 & Level 2)
+   Event Wiring — Level 1, Level 2 & Level 3 Filter Controls
    ========================================================================== */
 
 // 1.1 Temporal Delay
@@ -511,7 +718,7 @@ dom.btnCenterOffset.addEventListener('click', () => {
   syncUI();
 });
 
-// 2.1 Motion Echo (Ghost Arm)
+// 2.1 Motion Echo
 dom.toggleEcho.addEventListener('change', () => {
   appState.echo.enabled = dom.toggleEcho.checked;
   if (appState.echo.enabled && appState.echo.intensity === 0) {
@@ -528,7 +735,7 @@ dom.sliderEcho.addEventListener('input', () => {
   syncUI();
 });
 
-// 2.2 Stroboscope (Frame Drop)
+// 2.2 Stroboscope
 dom.toggleStrobe.addEventListener('change', () => {
   appState.strobe.enabled = dom.toggleStrobe.checked;
   syncUI();
@@ -541,6 +748,59 @@ dom.sliderStrobe.addEventListener('input', () => {
   syncUI();
 });
 
+// 3.1 Virtual Hand Overlay
+dom.toggleHand.addEventListener('change', () => {
+  appState.hand.enabled = dom.toggleHand.checked;
+  maybeInitHandTracker();
+  syncUI();
+});
+
+for (const btn of dom.handStyleButtons) {
+  btn.addEventListener('click', () => {
+    appState.hand.style = btn.dataset.style;
+    if (!appState.hand.enabled) {
+      appState.hand.enabled = true;
+      maybeInitHandTracker();
+    }
+    syncUI();
+  });
+}
+
+dom.sliderHandOffset.addEventListener('input', () => {
+  appState.hand.offsetCm = Number(dom.sliderHandOffset.value);
+  if (!appState.hand.enabled) {
+    appState.hand.enabled = true;
+    maybeInitHandTracker();
+  }
+  syncUI();
+});
+
+// 3.2 Invisibility Cloak
+dom.toggleCloak.addEventListener('change', () => {
+  appState.cloak.enabled = dom.toggleCloak.checked;
+  maybeInitHandTracker();
+  if (appState.cloak.enabled && !appState.hasBackground) {
+    showToast('Capturez le fond sans la main pour activer la gomme', 2600);
+  }
+  syncUI();
+});
+
+dom.toggleCloakMotion.addEventListener('change', () => {
+  appState.cloak.motionMode = dom.toggleCloakMotion.checked;
+  maybeInitHandTracker();
+  syncUI();
+  showToast(
+    appState.cloak.motionMode
+      ? 'Mode gomme par mouvement (GPU)'
+      : 'Mode gomme IA (détection main)'
+  );
+});
+
+dom.sliderCloakSensitivity.addEventListener('input', () => {
+  appState.cloak.sensitivity = Number(dom.sliderCloakSensitivity.value);
+  syncUI();
+});
+
 /* ==========================================================================
    Lifecycle & Orientation Resize
    ========================================================================== */
@@ -550,10 +810,11 @@ window.addEventListener('resize', () => {
 });
 
 window.addEventListener('pagehide', () => {
+  window.clearInterval(countdownTimer);
   cancelAnimationFrame(rafId);
   cameraManager.stop();
   wakeLock.disable();
+  handTracker.dispose();
 });
 
-// Initialize visual state
 syncUI();
