@@ -27,4 +27,9 @@ python3 -m http.server 4173
 
 ## Déploiement
 
-Prêt pour un déploiement statique HTTPS sur Vercel ([vercel.json](./vercel.json)).
+Connecté à Vercel via GitHub :
+
+* **`main`** → déploiement automatique en **production** : https://sensory-hack-ar.vercel.app
+* **`dev`** → déploiement automatique en **préproduction (branch preview)** à chaque `git push origin dev`
+
+Configuration des en-têtes (`Permissions-Policy`) dans [vercel.json](./vercel.json).
